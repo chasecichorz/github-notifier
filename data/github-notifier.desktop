@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GitHub Notifier
+Comment=See and answer what people do in your GitHub repositories
+Exec=github-notifier
+Icon=mail-unread
+Categories=Development;Network;
+Keywords=github;git;pull request;notify;

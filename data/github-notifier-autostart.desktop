@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=GitHub Notifier (watch in the background)
+Exec=github-notifier --background
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
