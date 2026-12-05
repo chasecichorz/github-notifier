@@ -34,6 +34,11 @@ a desktop notification in Settings.
   This needs Claude Code, the claude program, and is left out without it.
 - Comment (Alt+M), Approve (Alt+V), Merge (Alt+R) and Close it (Alt+L), for
   pull requests and issues. Merge, Approve and Close ask first.
+- Mark all as read (Alt+E): nothing in the list is called New any more.
+  Hiding the window does this too.
+- Remove from list (Alt+T, or Delete in the list): takes the selected thing
+  off the list once you have dealt with it. It won't come back.
+- Clear the list (Alt+I): takes everything off the list. It asks first.
 - Copy link (Alt+K), Check now (Alt+N), Settings (Alt+S)
 - Hide this window (Alt+H, or Escape): it keeps watching.
 - Stop watching and quit (Alt+Q)

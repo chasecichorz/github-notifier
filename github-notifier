@@ -436,11 +436,19 @@ class Watcher:
             return [i for i in new if i.get("new")]
 
     def mark_read(self):
-        """Nothing in the list is news any more. The window must not wait
-        for a look at GitHub that is under way, so the saving is done aside."""
+        """Nothing in the list is news any more."""
         for item in self.state["items"]:
             item.pop("new", None)
+        self.save_aside()
 
+    def remove(self, ids):
+        """Take things off the list. They stay seen, so they don't come back."""
+        self.state["items"] = [i for i in self.state["items"] if i["id"] not in ids]
+        self.save_aside()
+
+    def save_aside(self):
+        """The window must not wait for a look at GitHub that is under way,
+        so the saving is done aside."""
         def save():
             with self.lock:
                 save_json(STATE, self.state)
@@ -585,6 +593,9 @@ def run(argv):
             self.list.connect("row-selected", lambda *_: self.show_details())
             self.list.connect("row-activated", lambda *_: self.open_link())
             label.set_mnemonic_widget(self.list)
+            # Alt+A only moves to the list. Left to itself, the list would also
+            # activate the selected row, which opens it on GitHub.
+            self.list.connect("mnemonic-activate", self.focus_list)
             scroll = Gtk.ScrolledWindow()
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
             scroll.add(self.list)
@@ -611,6 +622,9 @@ def run(argv):
                  ("approve", "Appro_ve", self.approve),
                  ("merge", "Me_rge...", self.merge),
                  ("close", "C_lose it...", self.close_it)),
+                (("read", "Mark all as r_ead", self.mark_all_read),
+                 ("remove", "Remove from lis_t", self.remove_item),
+                 ("clear", "Clear the l_ist...", self.clear_list)),
                 (("copy", "Copy lin_k", self.copy_link),
                  ("check", "Check _now", lambda: app.check_now(by_hand=True)),
                  ("settings", "_Settings...", self.settings),
@@ -650,10 +664,22 @@ def run(argv):
                 self.present()
 
         def on_key(self, _w, event):
-            if Gdk.keyval_name(event.keyval) == "Escape":
+            key = Gdk.keyval_name(event.keyval)
+            if key == "Escape":
                 self.hide_window()
                 return True
+            if key == "Delete" and self.list.get_focus_child() is not None:
+                self.remove_item()
+                return True
             return False
+
+        def focus_list(self, *_):
+            row = self.list.get_selected_row() or self.list.get_row_at_index(0)
+            if row:
+                row.grab_focus()
+            else:
+                self.list.grab_focus()
+            return True
 
         def hide_window(self):
             self.app.watcher.mark_read()
@@ -721,7 +747,10 @@ def run(argv):
             usable = {"open": bool(item), "copy": bool(item),
                       "explain": bool(item and item.get("kind") in ("pr", "push")
                                       and config()["explain"] != "never"),
-                      "comment": acts_on, "close": acts_on, "approve": is_pr, "merge": is_pr}
+                      "comment": acts_on, "close": acts_on, "approve": is_pr, "merge": is_pr,
+                      "remove": bool(item),
+                      "read": any(i.get("new") for i in self.app.watcher.state["items"]),
+                      "clear": bool(self.app.watcher.state["items"])}
             for key, on in usable.items():
                 self.buttons[key].set_sensitive(on)
 
@@ -762,6 +791,41 @@ def run(argv):
             return f"{'pull request' if item['kind'] == 'pr' else 'issue'} {item['number']}"
 
         # ----- the buttons -----
+
+        def mark_all_read(self):
+            self.app.watcher.mark_read()
+            self.fill()
+            self.say("Everything is marked as read.")
+
+        def remove_item(self):
+            item = self.item()
+            if not item:
+                return
+            row = self.list.get_selected_row()
+            index = row.get_index() if row else 0
+            had_focus = self.list.get_focus_child() is not None
+            self.app.watcher.remove({item["id"]})
+            self.fill()
+            # The next thing down takes its place, or the last one if it was last.
+            items = len(self.app.watcher.state["items"])
+            row = self.list.get_row_at_index(min(index, items - 1)) if items else None
+            if row:
+                self.list.select_row(row)
+                if had_focus:
+                    row.grab_focus()
+                self.say("Removed. " + row.item["line"])
+            else:
+                self.buttons["check"].grab_focus()
+                self.say("Removed. The list is empty.")
+
+        def clear_list(self):
+            items = self.app.watcher.state["items"]
+            if items and self.ask(f"Take all {plural(len(items), 'thing')} off the list? "
+                                  "They won't come back.", "C_lear the list"):
+                self.app.watcher.remove({i["id"] for i in items})
+                self.fill()
+                self.buttons["check"].grab_focus()
+                self.say("The list is empty.")
 
         def open_link(self):
             item = self.item()
