@@ -5,13 +5,20 @@ lets you answer from the same window. It is built for screen readers and
 the keyboard: everything is a list, a text box or a button with a name.
 
 It watches every repository on the account you are signed in to with gh,
-GitHub's command line program. There is nothing to set up per repository
-and no token to paste.
+GitHub's command line program. In other people's repositories it follows
+the pull requests you sent there this year. There is nothing to set up
+per repository and no token to paste.
 
 ## What it tells you about
 
 - Pushes, with what each change says and which files changed
 - Pull requests: opened, updated, merged, closed
+- Your own pull requests being merged or closed, in any repository, even
+  when you merged them yourself
+- In a repository that isn't yours: only what happens to the pull
+  requests you sent there. They are merged, closed, reviewed or
+  commented on. What other people do in that project is not told, or a
+  busy project would never stop talking.
 - Reviews, approvals and comments
 - Issues: opened, closed, reopened
 - New and deleted branches and tags, and releases
@@ -20,7 +27,10 @@ and no token to paste.
 When something new happens, the window opens with the newest thing first,
 and your screen reader says how many new things there are and what the
 first one is. If you would rather not have a window open by itself, choose
-a desktop notification in Settings.
+a desktop notification in Settings. The notification says how many things
+you haven't read yet, what came in just now, and how many more are
+waiting. They count as read once you have opened the window and hidden it
+again, or pressed Mark all as read.
 
 ## What you can do from the window
 
@@ -46,6 +56,10 @@ a desktop notification in Settings.
 ## Settings
 
 - Watch my own repositories, or every repository I can change.
+- Also tell me about pull requests I sent to other people's
+  repositories. On at first. To hear everything that happens in a
+  repository you can change but don't own, choose "every repository I
+  can change" above.
 - Open the window when something new happens, or only show a notification.
 - How often to look: from every minute to every hour.
 - Plain-English explanations: when I press Explain, for every push and
@@ -87,7 +101,8 @@ On NixOS, `package.nix` is a package: `pkgs.callPackage ./package.nix { }`.
 - It watches up to 60 repositories, the most recently active first, and
   skips archived ones and ones with no pushes in a year.
 - The first time it runs, it lists the latest activity as history and tells
-  you only about what happens from then on.
+  you only about what happens from then on. The same goes for a
+  repository it starts to watch later.
 - It never changes anything on GitHub unless you press Comment, Approve,
   Merge or Close and confirm.
 - An explanation sends that change's code to Claude. With the setting on
