@@ -41,6 +41,7 @@ DEFAULTS = {
     "own_actions": False,     # also tell me about what I did myself
     "bots": True,             # tell me about automatic accounts (GitHub Actions and so on)
     "which": "owner",         # "owner": my repositories; "all": also ones I can push to
+    "helping": True,          # also follow pull requests I sent to others' repositories
     "skip": [],               # repositories to leave out, as owner/name
     "on_new": "window",       # "window": open the window; "notification": a desktop notification
     "explain": "ask",         # plain-English explanations by Claude: "ask", "always" or "never"
@@ -157,8 +158,11 @@ class Describer:
     link, and for pull requests and issues: kind ("pr" or "issue"), number
     and open (whether it can still be acted on)."""
 
-    def __init__(self, conf):
+    def __init__(self, conf, me=None, my_pulls=None):
         self.names = conf["names"]
+        self.me = me
+        # By repository, the numbers of the pull requests I sent there.
+        self.my_pulls = my_pulls if my_pulls is not None else {}
         self.pulls = {}
 
     def who(self, login):
@@ -172,6 +176,30 @@ class Describer:
             except (GhError, ValueError):
                 self.pulls[key] = {}
         return self.pulls[key]
+
+    def about_my_pull(self, event):
+        """Whether an event is about a pull request I sent: it was merged,
+        closed, updated, reviewed or commented on. Someone else's repository
+        is watched for these alone: everything that happens in a busy
+        project would be far too much."""
+        p = event.get("payload") or {}
+        kind = event.get("type")
+        if kind == "PullRequestEvent":
+            number = p.get("number")
+        elif kind in ("PullRequestReviewEvent", "PullRequestReviewCommentEvent"):
+            number = (p.get("pull_request") or {}).get("number")
+        elif kind == "IssueCommentEvent":
+            # An issue and a pull request never have the same number.
+            number = (p.get("issue") or {}).get("number")
+        else:
+            return False
+        mine = self.my_pulls.setdefault(event.get("repo", {}).get("name", ""), set())
+        if (kind == "PullRequestEvent" and p.get("action") == "opened" and self.me
+                and event.get("actor", {}).get("login") == self.me):
+            # Sent a moment ago: the search for my pull requests, which is
+            # made once an hour, doesn't have it yet.
+            mine.add(number)
+        return number in mine
 
     def describe(self, event):
         """The item for an event, or None for events that aren't worth telling."""
@@ -232,6 +260,16 @@ class Describer:
                     "synchronize": "updated", "ready_for_review": "marked ready"}.get(action)
             if not verb:
                 return None
+            # My own pull request is finished: always worth telling, even
+            # when I pressed Merge myself.
+            mine = (action in ("merged", "closed") and bool(self.me)
+                    and (pr.get("user") or {}).get("login") == self.me)
+            if mine:
+                by = "" if item["login"] == self.me else f" by {actor}"
+                text = f"Your pull request {number} in {repo} was {verb}{by}: {title}"
+                return done(f"Your pull request {number} in {short} was {verb}{by}: {title}",
+                            text, pr.get("html_url") or f"https://github.com/{repo}/pull/{number}",
+                            kind="pr", number=number, open=False, mine=True)
             text = f"{actor} {verb} pull request {number} in {repo}: {title}"
             if action in ("opened", "reopened", "ready_for_review") and pr.get("body"):
                 text += "\n\n" + pr["body"]
@@ -254,7 +292,8 @@ class Describer:
             comment = p.get("comment") or {}
             thing = p.get("issue") or p.get("pull_request") or {}
             number = thing.get("number")
-            is_pr = kind == "PullRequestReviewCommentEvent" or "pull_request" in thing
+            is_pr = (kind == "PullRequestReviewCommentEvent" or "pull_request" in thing
+                     or number in self.my_pulls.get(repo, ()))
             title = thing.get("title") or (self.pull(repo, number).get("title", "")
                                            if is_pr and number else "")
             where = (f"{'pull request' if is_pr else 'issue'} {number} in {short}: {title}"
@@ -359,6 +398,8 @@ class Watcher:
         self.me = None
         self.repos = []
         self.repos_at = 0
+        self.others = set()     # watched repositories that aren't mine
+        self.my_pulls = {}      # by repository, the pull requests I sent
         self.lock = threading.Lock()
 
     def find_repos(self, conf):
@@ -373,8 +414,41 @@ class Watcher:
         repos = [r for page in found for r in page
                  if not r.get("archived") and (r.get("pushed_at") or "") >= cutoff]
         repos.sort(key=lambda r: r.get("pushed_at") or "", reverse=True)
-        self.repos = [r["full_name"] for r in repos][:MAX_REPOS]
+        names = [r["full_name"] for r in repos]
+        self.others = set()
+        if conf["helping"]:
+            # Repositories I help with: ones I sent pull requests to this
+            # year, though they aren't mine. They come first, so the limit
+            # never leaves them out. In those that aren't mine (not among
+            # the ones the setting above them covers), only my own pull
+            # requests are followed.
+            helped = self.helped_repos(cutoff[:10])
+            mine = {r["full_name"] for page in found for r in page}
+            self.others = {n for n in helped if n not in mine}
+            names = helped + [n for n in names if n not in helped]
+        self.repos = names[:MAX_REPOS]
         self.repos_at = time.time()
+
+    def helped_repos(self, since):
+        """Repositories I sent pull requests to since the date, newest
+        first. Which pull requests those are is kept in self.my_pulls. A
+        failed search leaves them out this time, nothing worse."""
+        try:
+            found = gh_json(f"search/issues?q=is:pr+author:{self.me}+updated:>={since}"
+                            "&sort=updated&order=desc&per_page=100")
+        except (GhError, ValueError):
+            return []
+        repos, pulls = [], {}
+        for pr in found.get("items", []):
+            name = "/".join((pr.get("repository_url") or "").split("/")[-2:])
+            if name.count("/") != 1:
+                continue
+            if name not in repos:
+                repos.append(name)
+            if isinstance(pr.get("number"), int):
+                pulls.setdefault(name, set()).add(pr["number"])
+        self.my_pulls = pulls
+        return repos
 
     def check(self):
         """Look once. Returns the new items, newest first. Raises GhError."""
@@ -386,6 +460,11 @@ class Watcher:
             repos = [r for r in self.repos if r not in conf["skip"]]
             etags = self.state["etags"]
             first_time = not self.state.get("started")
+            # A repository is noted here once it has been looked at. One
+            # that is looked at for the first time (just made, or just
+            # added to the ones watched) holds things from before: they are
+            # listed as history, not told as news.
+            looked_at = set(etags)
 
             def look(repo):
                 try:
@@ -395,15 +474,16 @@ class Watcher:
             with ThreadPoolExecutor(max_workers=8) as pool:
                 results = list(pool.map(look, repos))
             seen = set(self.state["seen"])
-            fresh = []
+            fresh, source = [], {}
             for repo, (events, etag) in results:
-                if etag:
-                    etags[repo] = etag
+                if events is not None or etag:
+                    etags[repo] = etag or ""
                 for event in events or []:
                     if event["id"] not in seen:
                         fresh.append(event)
+                        source[event["id"]] = repo
             fresh.sort(key=lambda e: e.get("created_at", ""))
-            describer = Describer(conf)
+            describer = Describer(conf, self.me, self.my_pulls)
             new = []
             # The first time, the latest few are listed as history, not as news.
             def unwanted(login):
@@ -411,6 +491,9 @@ class Watcher:
                     login == self.me and not conf["own_actions"]
                     or login.endswith("[bot]") and not conf["bots"])
             for event in fresh[-25:] if first_time else fresh:
+                repo = source[event["id"]]
+                if repo in self.others and not describer.about_my_pull(event):
+                    continue
                 login = event.get("actor", {}).get("login", "")
                 merge = (event.get("type") == "PullRequestEvent" and
                          (event.get("payload") or {}).get("action") in ("merged", "closed"))
@@ -425,8 +508,8 @@ class Watcher:
                             "line": f"{login}: {event.get('type')} (details unreadable: {e})",
                             "link": "https://github.com/" + event.get("repo", {}).get("name", "")}
                     item["text"] = item["line"]
-                if item and not unwanted(item.get("login", login)):
-                    item["new"] = not first_time
+                if item and (item.get("mine") or not unwanted(item.get("login", login))):
+                    item["new"] = not first_time and repo in looked_at
                     new.append(item)
             self.state["seen"] = ([e["id"] for e in fresh] + self.state["seen"])[:5000]
             self.state["started"] = True
@@ -539,9 +622,17 @@ def run(argv):
             return False
 
         def notify(self, new):
-            n = Gio.Notification.new(f"GitHub: {plural(len(new), 'new thing')}"
-                                     if len(new) > 1 else "GitHub")
-            n.set_body("\n".join(i["line"] for i in new[:4]))
+            # Each notification takes the place of the one before it. So it
+            # counts everything that hasn't been read yet, not only what
+            # came in just now: otherwise one small thing would wipe out
+            # "30 new things" that nobody has heard.
+            unread = max(len(new), sum(1 for i in self.watcher.state["items"] if i.get("new")))
+            n = Gio.Notification.new(f"GitHub: {plural(unread, 'new thing')}"
+                                     if unread > 1 else "GitHub")
+            lines = [i["line"] for i in new[:4]]
+            if unread > len(lines):
+                lines.append(f"And {unread - len(lines)} more that you haven't read yet.")
+            n.set_body("\n".join(lines))
             n.set_default_action("app.show")
             if not self.lookup_action("show"):
                 action = Gio.SimpleAction.new("show", None)
@@ -972,6 +1063,8 @@ def run(argv):
                                [("ask", "When I press Explain"),
                                 ("always", "For every push and pull request"),
                                 ("never", "Never")], conf["explain"])
+            helping = check("Also tell me about pull requests I sent to other people's "
+                            "_repositories", conf["helping"])
             own = check("Also tell me about what I do _myself", conf["own_actions"])
             bots = check("Tell me about _automatic accounts, such as GitHub Actions", conf["bots"])
             skip = entry("Repositories to leave _out, as owner/name with commas between:",
@@ -983,6 +1076,7 @@ def run(argv):
             new = {"which": which.get_active_id(), "on_new": on_new.get_active_id(),
                    "interval": int(every.get_active_id()), "explain": explain_w.get_active_id(),
                    "own_actions": own.get_active(), "bots": bots.get_active(),
+                   "helping": helping.get_active(),
                    "skip": [s.strip() for s in skip.get_text().split(",") if s.strip()],
                    "names": dict((k.strip(), v.strip()) for k, _, v in
                                  (pair.partition("=") for pair in names.get_text().split(","))
