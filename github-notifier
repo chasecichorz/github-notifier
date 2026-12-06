@@ -41,6 +41,7 @@ DEFAULTS = {
     "own_actions": False,     # also tell me about what I did myself
     "bots": True,             # tell me about automatic accounts (GitHub Actions and so on)
     "which": "owner",         # "owner": my repositories; "all": also ones I can push to
+    "helping": True,          # also watch repositories I sent pull requests to
     "skip": [],               # repositories to leave out, as owner/name
     "on_new": "window",       # "window": open the window; "notification": a desktop notification
     "explain": "ask",         # plain-English explanations by Claude: "ask", "always" or "never"
@@ -157,8 +158,9 @@ class Describer:
     link, and for pull requests and issues: kind ("pr" or "issue"), number
     and open (whether it can still be acted on)."""
 
-    def __init__(self, conf):
+    def __init__(self, conf, me=None):
         self.names = conf["names"]
+        self.me = me
         self.pulls = {}
 
     def who(self, login):
@@ -232,6 +234,16 @@ class Describer:
                     "synchronize": "updated", "ready_for_review": "marked ready"}.get(action)
             if not verb:
                 return None
+            # My own pull request is finished: always worth telling, even
+            # when I pressed Merge myself.
+            mine = (action in ("merged", "closed") and bool(self.me)
+                    and (pr.get("user") or {}).get("login") == self.me)
+            if mine:
+                by = "" if item["login"] == self.me else f" by {actor}"
+                text = f"Your pull request {number} in {repo} was {verb}{by}: {title}"
+                return done(f"Your pull request {number} in {short} was {verb}{by}: {title}",
+                            text, pr.get("html_url") or f"https://github.com/{repo}/pull/{number}",
+                            kind="pr", number=number, open=False, mine=True)
             text = f"{actor} {verb} pull request {number} in {repo}: {title}"
             if action in ("opened", "reopened", "ready_for_review") and pr.get("body"):
                 text += "\n\n" + pr["body"]
@@ -373,8 +385,30 @@ class Watcher:
         repos = [r for page in found for r in page
                  if not r.get("archived") and (r.get("pushed_at") or "") >= cutoff]
         repos.sort(key=lambda r: r.get("pushed_at") or "", reverse=True)
-        self.repos = [r["full_name"] for r in repos][:MAX_REPOS]
+        names = [r["full_name"] for r in repos]
+        if conf["helping"]:
+            # Repositories I help with: ones I sent pull requests to this
+            # year, though they aren't mine. They come first, so the limit
+            # never leaves them out.
+            helped = self.helped_repos(cutoff[:10])
+            names = helped + [n for n in names if n not in helped]
+        self.repos = names[:MAX_REPOS]
         self.repos_at = time.time()
+
+    def helped_repos(self, since):
+        """Repositories I sent pull requests to since the date, newest
+        first. A failed search leaves them out this time, nothing worse."""
+        try:
+            found = gh_json(f"search/issues?q=is:pr+author:{self.me}+updated:>={since}"
+                            "&sort=updated&order=desc&per_page=100")
+        except (GhError, ValueError):
+            return []
+        repos = []
+        for pr in found.get("items", []):
+            name = "/".join((pr.get("repository_url") or "").split("/")[-2:])
+            if name.count("/") == 1 and name not in repos:
+                repos.append(name)
+        return repos
 
     def check(self):
         """Look once. Returns the new items, newest first. Raises GhError."""
@@ -403,7 +437,7 @@ class Watcher:
                     if event["id"] not in seen:
                         fresh.append(event)
             fresh.sort(key=lambda e: e.get("created_at", ""))
-            describer = Describer(conf)
+            describer = Describer(conf, self.me)
             new = []
             # The first time, the latest few are listed as history, not as news.
             def unwanted(login):
@@ -425,7 +459,7 @@ class Watcher:
                             "line": f"{login}: {event.get('type')} (details unreadable: {e})",
                             "link": "https://github.com/" + event.get("repo", {}).get("name", "")}
                     item["text"] = item["line"]
-                if item and not unwanted(item.get("login", login)):
+                if item and (item.get("mine") or not unwanted(item.get("login", login))):
                     item["new"] = not first_time
                     new.append(item)
             self.state["seen"] = ([e["id"] for e in fresh] + self.state["seen"])[:5000]
@@ -972,6 +1006,8 @@ def run(argv):
                                [("ask", "When I press Explain"),
                                 ("always", "For every push and pull request"),
                                 ("never", "Never")], conf["explain"])
+            helping = check("Also watch repositories I _help with by sending pull requests",
+                            conf["helping"])
             own = check("Also tell me about what I do _myself", conf["own_actions"])
             bots = check("Tell me about _automatic accounts, such as GitHub Actions", conf["bots"])
             skip = entry("Repositories to leave _out, as owner/name with commas between:",
@@ -983,6 +1019,7 @@ def run(argv):
             new = {"which": which.get_active_id(), "on_new": on_new.get_active_id(),
                    "interval": int(every.get_active_id()), "explain": explain_w.get_active_id(),
                    "own_actions": own.get_active(), "bots": bots.get_active(),
+                   "helping": helping.get_active(),
                    "skip": [s.strip() for s in skip.get_text().split(",") if s.strip()],
                    "names": dict((k.strip(), v.strip()) for k, _, v in
                                  (pair.partition("=") for pair in names.get_text().split(","))
