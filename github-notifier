@@ -1090,9 +1090,10 @@ def run(argv):
             self.show_details()
             self.say("Settings saved.")
 
-    # The name other programs are given, the notifications' "from" among
-    # them. Left alone it is the name of the file that was started, which a
-    # package may have changed into something like ".github-notifier-wrapped".
+    # Notifications are named after the program, and GLib takes that from
+    # the file that was started. On NixOS that is the wrapper's
+    # ".github-notifier-wrapped", which screen readers read out before
+    # every notification. Give it its real name instead.
     GLib.set_prgname("github-notifier")
     GLib.set_application_name("GitHub Notifier")
     return App().run([sys.argv[0]] + argv)
