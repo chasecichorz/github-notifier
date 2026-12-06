@@ -996,6 +996,12 @@ def run(argv):
             self.show_details()
             self.say("Settings saved.")
 
+    # Notifications are named after the program, and GLib takes that from
+    # the file that was started. On NixOS that is the wrapper's
+    # ".github-notifier-wrapped", which screen readers read out before
+    # every notification. Give it its real name instead.
+    GLib.set_prgname("github-notifier")
+    GLib.set_application_name("GitHub Notifier")
     return App().run([sys.argv[0]] + argv)
 
 
