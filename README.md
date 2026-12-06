@@ -5,13 +5,16 @@ lets you answer from the same window. It is built for screen readers and
 the keyboard: everything is a list, a text box or a button with a name.
 
 It watches every repository on the account you are signed in to with gh,
-GitHub's command line program. There is nothing to set up per repository
-and no token to paste.
+GitHub's command line program, and the ones you help with: repositories
+you sent pull requests to this year. There is nothing to set up per
+repository and no token to paste.
 
 ## What it tells you about
 
 - Pushes, with what each change says and which files changed
 - Pull requests: opened, updated, merged, closed
+- Your own pull requests being merged or closed, in any repository, even
+  when you merged them yourself
 - Reviews, approvals and comments
 - Issues: opened, closed, reopened
 - New and deleted branches and tags, and releases
@@ -46,6 +49,8 @@ a desktop notification in Settings.
 ## Settings
 
 - Watch my own repositories, or every repository I can change.
+- Also watch repositories I help with by sending pull requests. On at
+  first.
 - Open the window when something new happens, or only show a notification.
 - How often to look: from every minute to every hour.
 - Plain-English explanations: when I press Explain, for every push and
